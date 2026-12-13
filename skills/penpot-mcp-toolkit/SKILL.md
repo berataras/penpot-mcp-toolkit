@@ -1,6 +1,6 @@
 ---
 name: penpot-mcp-toolkit
-description: Field-tested rules and scripts for changing a Penpot file through the official Penpot MCP server (execute_code) without losing or breaking shapes, plus fast visual checks. Covers safe checkpoints, reading big pages within the output limit, moving shapes between pages (no direct API), laying out boards, rendering boards to PNG in seconds instead of export_shape, and finding texts that render blank after component swaps. Use whenever an agent edits or reviews a Penpot file through MCP, e.g. "split the screens into pages", "reorganize the boards", "render these boards", "why are these buttons blank".
+description: Field-tested rules and scripts for changing a Penpot file through the official Penpot MCP server (execute_code) without losing or breaking shapes, plus fast visual checks. Covers safe checkpoints, reading big pages within the output limit, moving shapes between pages (no direct API), laying out boards, rendering boards to PNG in seconds instead of export_shape, before/after visual diffs, finding texts that render blank after component swaps, checking for leftovers and overlaps, and keeping the MCP plugin connected from a headless Chrome. Use whenever an agent edits or reviews a Penpot file through MCP, e.g. "split the screens into pages", "reorganize the boards", "render these boards", "why are these buttons blank".
 ---
 
 # Penpot MCP toolkit
@@ -47,11 +47,13 @@ Copies keep the original page coordinates. Park them far away (e.g. `x = 100000 
 - Headings: `penpot.createText(txt)`, `fontFamily`, `fontSize` and `fontWeight` as strings, `fills = [{fillColor: "#3A3A3C", fillOpacity: 1}]`, `growType = "auto-width"`, then `penpot.root.appendChild(t)`. Name them with a prefix (`Journey · `, `State · `) so a re-layout can remove the old ones first.
 - After layout, check for overlaps between root children with a simple bounding-box test, and compare shape counts with the expected total.
 - New pages from `penpot.createPage()` go to the end of the list and cannot be reordered through the API; ask the user to drag them. `page.remove()` deletes a page.
-- A layout that works well for app screens: one page per app area, one horizontal row per journey, the states of a journey side by side, device versions of a state next to each other (large screen, tablet, phone), each screen's note right under it and as wide as the screen.
+- A layout that works well for app screens: one page per app area, one horizontal row per journey, the states of a journey side by side, device versions of a state next to each other (large screen, tablet, phone), each screen's note right under it and as wide as the screen. `references/recipes.md` → "Lay out screens in rows" does this from a list of rows.
+- After moves, layouts and previews, run `references/recipes.md` → "Check for leftovers and overlaps" (temporary `__` shapes and components, overlapping top-level shapes, `validate()`).
 
 ## 5. Checking visually
 
 - Prefer `scripts/render-boards.mjs` (section 7). `export_shape` with `"page"` or a board over ~10,000 px times out, and each call is slow.
+- For bulk changes, render the affected boards before and after, then `node scripts/compare-renders.mjs <before-dir> <after-dir> [diff-dir]`: it lists every board as same / changed (percent and area) / size changed / new / missing, and writes a diff image with the changed pixels in red.
 - If you must use `export_shape` for a region, build a temporary white preview board (< ~8,500 px wide), `appendChild(shape.clone())` for the shapes in it, export it, then remove the preview board.
 - Do not review through screenshots of the workspace tab itself. Its canvas stays on the frame drawn at load: neither `penpot.viewport` changes, nor selection, nor shortcuts sent over CDP repaint it.
 - Always remove temporary boards and components afterwards and confirm nothing named `__preview` / `__transfer` is left.
@@ -62,22 +64,31 @@ Copies keep the original page coordinates. Park them far away (e.g. `x = 100000 
 - `storage` keeps functions between calls. Redefining a stored function through `eval(fn.toString())` loses access to `penpotUtils`; write the full function again instead.
 - Every `openPage` call is slow; group work per page instead of switching pages per shape.
 - Find shapes with `penpot.currentPage.getShapeById(id)` (about 2 ms) after `openPage`. `penpotUtils.findShapeById` walks every page and takes seconds per call; ten of them in one `execute_code` can time out and leave the tab hanging until the browser is restarted.
-- If the plugin runs in a headless Chrome, launch it so it is never throttled or suspended, or long builds stop half way and unsaved edits are lost: `--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=IntensiveWakeUpThrottling,CalculateNativeWinOcclusion`. Restarting that Chrome interrupts any agent working in the file.
+- The MCP plugin needs an open Penpot tab that is never throttled or suspended, or long builds stop half way and unsaved edits are lost. `scripts/mcp-browser.mjs start` keeps it in a headless Chrome with the right flags, opens the file and presses MCP → "Connect here" (see section 7). Restarting that Chrome interrupts any agent working in the file; only one tab per Penpot user can hold the MCP connection.
 - Keep pages light: delete replaced boards and stray helper shapes once the new version is approved (checkpoint first, list what was removed), downscale embedded photos to at most 2× their shown size, split very large pages.
 - Build repeated designs as components (one main per frame layout, language and device versions as copies with overrides), so a fix to the main reaches every set.
 - Tell the user up front which steps are slow (exports, page switches, image uploads).
 
 ## 7. Scripts
 
-All scripts are in `scripts/`, need Node 22+ and no packages. They talk to a Chrome that is signed in to Penpot over the Chrome DevTools Protocol, open Penpot's own render page (`render.html?file-id&page-id&route=objects&object-id=…`, the page the Penpot exporter uses) in a new tab, and never write to the file. `render.html` is an internal page, so a Penpot update may change it.
+All scripts are in `scripts/`, need Node 22+ and no packages, and never write to the file. `render-boards.mjs` and `find-stale-text.mjs` talk to a Chrome that is signed in to Penpot over the Chrome DevTools Protocol and open Penpot's own render page (`render.html?file-id&page-id&route=objects&object-id=…`, the page the Penpot exporter uses) in a new tab. `render.html` is an internal page, and `mcp-browser.mjs` presses buttons in the workspace UI, so a Penpot update may change either.
 
 Settings (environment variables, shared helpers in `scripts/penpot-cdp.mjs`):
 
 - `PENPOT_URL`: Penpot origin. Default `http://localhost:9001`.
 - `PENPOT_CDP`: DevTools endpoint of a running Chrome started with `--remote-debugging-port`, for example the headless Chrome that keeps the MCP plugin connected. Default `http://127.0.0.1:9222`.
-- `PENPOT_CHROME_PROFILE`: instead of attaching, start a headless Chrome on this profile folder and close it afterwards. Sign in once with `node scripts/penpot-login.mjs` (opens a visible window and waits for the sign-in; the Penpot session cookie lasts about 7 days). `CHROME_PATH` overrides the Chrome binary.
+- `PENPOT_CHROME_PROFILE`: when `PENPOT_CDP` is not set, start a headless Chrome on this profile folder and close it afterwards (a set `PENPOT_CDP` always attaches). Sign in once with `node scripts/penpot-login.mjs` (opens a visible window and waits for the sign-in; the Penpot session cookie lasts about 7 days). `CHROME_PATH` overrides the Chrome binary.
 
 Before rendering, the scripts check the session through `/api/rpc/command/get-profile` and stop with a clear message if it is anonymous. Get `penpot.currentFile.id`, `penpot.currentPage.id` and board ids with `execute_code`.
+
+The render page draws the file as saved on the server, and the workspace saves edits a few seconds later. Wait about 10 seconds after a change before rendering it, or the picture can still show the old state.
+
+**Keep the MCP plugin connected headless:** `node scripts/mcp-browser.mjs start | stop | status | login`
+
+- Settings: `PENPOT_CHROME_PROFILE` (its own profile folder), `PENPOT_FILE_URL` (workspace URL of the file), `PENPOT_CDP_PORT` (default 9222), `PENPOT_URL`, `PENPOT_WAIT` (seconds to wait for Penpot on start, default 600, useful when started at login).
+- `login` opens the profile in a visible window once for the sign-in. `start` closes a previous instance, starts headless Chrome, opens the file and connects the MCP; `status` reports whether the MCP is connected. The render scripts can then attach to it with `PENPOT_CDP=http://127.0.0.1:<port>`.
+
+**Compare renders:** `node scripts/compare-renders.mjs <before-dir> <after-dir> [diff-dir] [--threshold 24]` (exit code 2 when something changed). It starts a throwaway headless Chrome; no Penpot session needed.
 
 **Render boards:** `node scripts/render-boards.mjs <file-id> <page-id> <out-dir> <scale> <board-id>[:name] ...`
 
@@ -87,5 +98,5 @@ Before rendering, the scripts check the session through `/api/rpc/command/get-pr
 **Find texts that render blank:** `node scripts/find-stale-text.mjs <file-id> <page-id> <board-id> ...` (pass `00000000-0000-0000-0000-000000000000` to scan the whole page).
 
 - Texts in swapped or copied component instances can keep the glyph positions (position-data) of the shape they came from. The data looks right (`characters`, fills, layout), but the canvas and every export draw the text far outside its box, so buttons look blank. In one file a component consolidation left 256 such labels.
-- The script prints `{ "<board-id>": [{ "id", "text" }] }`; `{}` means nothing stale. Run it per page after any bulk swap.
-- Fix: open the page, set each listed text's `growType` to another value (`fixed`, or `auto-height` for fixed texts), then in a second call set it back (for fixed texts also `resize(w, h)` to the old size). Penpot lays the text out again; a rescan a few seconds later shows it persisted. Changing `characters` also works but marks the text as overridden.
+- The script prints `{ "<board-id>": { "stale": [{ "id", "text" }], "overflow": [...] } }`; `{}` means nothing found. `stale` texts are drawn outside their box; `overflow` texts start in their box but run past the bottom of a fixed box that is too short. Run it per page after any bulk swap.
+- Fix stale texts with `references/recipes.md` → "Fix texts that render blank": switch `growType` to another value, then in a second call set it back (for fixed texts also `resize(w, h)` to the old size). Penpot lays the text out again; a rescan about 10 seconds later shows it persisted. Changing `characters` also works but marks the text as overridden. Overflow is a design decision: ask before making the box taller.

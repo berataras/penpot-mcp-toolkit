@@ -3,7 +3,8 @@
 // Two ways to reach a Chrome that is signed in to Penpot:
 //   attach (default): connect to a running Chrome started with --remote-debugging-port.
 //     PENPOT_CDP=http://127.0.0.1:9222
-//   launch: start a headless Chrome on its own profile, used only by these scripts.
+//   launch: start a headless Chrome on its own profile, used only by these scripts
+//     (only when PENPOT_CDP is not set).
 //     PENPOT_CHROME_PROFILE=~/.penpot-render-profile   (sign in once: node penpot-login.mjs)
 //     CHROME_PATH=/path/to/chrome                      (optional)
 // PENPOT_URL is the Penpot origin, e.g. http://localhost:9001 or https://design.penpot.app.
@@ -42,13 +43,13 @@ const chromePath = () => {
 };
 
 /** Starts Chrome on `profile` and returns its DevTools HTTP endpoint and a stop function. */
-export const launchChrome = async (profile, { headless = true, url = 'about:blank' } = {}) => {
+export const launchChrome = async (profile, { headless = true, url = 'about:blank', port = 0, detached = false, extraArgs = [] } = {}) => {
   mkdirSync(profile, { recursive: true });
   const portFile = join(profile, 'DevToolsActivePort');
   rmSync(portFile, { force: true });
   const args = [
     `--user-data-dir=${profile}`,
-    '--remote-debugging-port=0',
+    `--remote-debugging-port=${port}`,
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-background-timer-throttling',
@@ -56,15 +57,28 @@ export const launchChrome = async (profile, { headless = true, url = 'about:blan
     '--disable-backgrounding-occluded-windows',
   ];
   if (headless) args.push('--headless=new');
-  args.push(url);
-  const proc = spawn(chromePath(), args, { stdio: 'ignore' });
+  args.push(...extraArgs, url);
+  // detached: Chrome keeps running after this process exits (used by mcp-browser.mjs).
+  const proc = spawn(chromePath(), args, { stdio: 'ignore', detached });
+  if (detached) proc.unref();
   let exited = false;
   proc.on('exit', () => { exited = true; });
+  // With port 0 Chrome picks a port and writes it to DevToolsActivePort; with a fixed port it may not.
+  const readPort = async () => {
+    if (port) {
+      try {
+        return (await fetch(`http://127.0.0.1:${port}/json/version`)).ok ? String(port) : null;
+      } catch {
+        return null;
+      }
+    }
+    return existsSync(portFile) ? readFileSync(portFile, 'utf8').split('\n')[0].trim() || null : null;
+  };
   for (let i = 0; i < 100; i++) {
-    if (existsSync(portFile)) {
-      const port = readFileSync(portFile, 'utf8').split('\n')[0].trim();
-      if (port) {
-        const cdp = `http://127.0.0.1:${port}`;
+    {
+      const activePort = await readPort();
+      if (activePort) {
+        const cdp = `http://127.0.0.1:${activePort}`;
         return {
           cdp,
           process: proc,
@@ -90,6 +104,23 @@ export const launchChrome = async (profile, { headless = true, url = 'about:blan
   }
   proc.kill();
   throw new Error('Chrome did not open its DevTools port');
+};
+
+/** Closes the Chrome behind a DevTools endpoint gracefully (Browser.close), so cookies are saved. */
+export const closeBrowser = async (cdp) => {
+  const { webSocketDebuggerUrl } = await (await fetch(`${cdp}/json/version`)).json();
+  const ws = new WebSocket(webSocketDebuggerUrl);
+  await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+  ws.send(JSON.stringify({ id: 1, method: 'Browser.close' }));
+  for (let i = 0; i < 100; i++) {
+    await sleep(100);
+    try {
+      await fetch(`${cdp}/json/version`);
+    } catch {
+      return true;
+    }
+  }
+  return false;
 };
 
 const devtools = async (cdp, path, init) => {
@@ -175,7 +206,8 @@ export const connect = async () => {
   const cfg = config();
   let chrome = null;
   let cdp = cfg.cdp;
-  if (cfg.profile) {
+  // An explicit PENPOT_CDP always attaches; the profile only launches a Chrome when no endpoint is given.
+  if (cfg.profile && !process.env.PENPOT_CDP) {
     chrome = await launchChrome(cfg.profile);
     cdp = chrome.cdp;
   }

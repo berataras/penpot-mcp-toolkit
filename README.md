@@ -5,7 +5,10 @@ An agent skill and a few small scripts for working on Penpot files through the o
 - **Safe bulk edits:** checkpoints, reading big pages within the tool output limit, timeouts, speed rules.
 - **Moving shapes between pages:** there is no direct API (`appendChild` into another page throws); a tested transfer through a temporary component that keeps nested component copies linked.
 - **Fast visual checks:** render boards to PNG through Penpot's own render page in seconds instead of minutes with `export_shape`.
-- **Blank text detection:** find texts that render empty after component swaps (stale glyph positions) and fix them.
+- **Before/after diffs:** compare two sets of renders and get a diff image per changed board.
+- **Blank text detection:** find texts that render empty after component swaps (stale glyph positions), tell them apart from texts that overflow their box, and fix them.
+- **Headless MCP connection:** keep the MCP plugin connected from a headless Chrome, so no browser tab has to stay open and awake.
+- **Recipes:** tested `execute_code` snippets to lay out screens in rows with notes and headings, and to check for leftovers and overlaps.
 
 Tested on self-hosted Penpot 2.19.5 with Claude Code. It complements, not replaces, the general Penpot MCP skills such as [ar27111994/penpot-mcp](https://github.com/ar27111994/penpot-mcp).
 
@@ -49,11 +52,27 @@ Find texts that render blank, for a whole page:
 node skills/penpot-mcp-toolkit/scripts/find-stale-text.mjs <file-id> <page-id> 00000000-0000-0000-0000-000000000000
 ```
 
+Compare renders before and after a change (render again about 10 seconds after editing, the render page reads the saved file):
+
+```bash
+node skills/penpot-mcp-toolkit/scripts/compare-renders.mjs ./before ./after ./diff
+```
+
+Keep the MCP plugin connected from a headless Chrome:
+
+```bash
+export PENPOT_CHROME_PROFILE=~/.penpot-mcp-profile
+export PENPOT_FILE_URL='http://localhost:9001/#/workspace?team-id=...&file-id=...'
+node skills/penpot-mcp-toolkit/scripts/mcp-browser.mjs login   # once
+node skills/penpot-mcp-toolkit/scripts/mcp-browser.mjs start   # then: status, stop
+# the render scripts can attach to it: PENPOT_CDP=http://127.0.0.1:9222
+```
+
 Before doing anything, the scripts check that the Chrome is signed in to `PENPOT_URL` and stop with a clear message if not.
 
 ### Caveats
 
-- `render.html` is an internal Penpot page, not a documented API. A Penpot update may change it.
+- `render.html` is an internal Penpot page, not a documented API, and `mcp-browser.mjs` clicks the workspace's MCP menu. A Penpot update may change either.
 - Only tested on self-hosted Penpot. It should work with design.penpot.app in mode B, but that is not verified yet; reports are welcome.
 
 ## License
