@@ -1,0 +1,91 @@
+---
+name: penpot-mcp-toolkit
+description: Field-tested rules and scripts for changing a Penpot file through the official Penpot MCP server (execute_code) without losing or breaking shapes, plus fast visual checks. Covers safe checkpoints, reading big pages within the output limit, moving shapes between pages (no direct API), laying out boards, rendering boards to PNG in seconds instead of export_shape, and finding texts that render blank after component swaps. Use whenever an agent edits or reviews a Penpot file through MCP, e.g. "split the screens into pages", "reorganize the boards", "render these boards", "why are these buttons blank".
+---
+
+# Penpot MCP toolkit
+
+Lessons from real work on large Penpot files (300+ shapes on a page, 145 screens split into four pages, bulk component swaps) through the official Penpot MCP server and plugin. Read the server's `high_level_overview` once per session first; this skill covers what the overview does not. Tested on self-hosted Penpot 2.19.5.
+
+## 1. Before changing anything
+
+- Save a checkpoint: `await penpot.currentFile.saveVersion("Before <change>")`. Penpot can restore it from the version history if a bulk change goes wrong. Tell the user the label.
+- `penpot.currentFile.validate()` returns file errors; run it before and after big changes (expect `[]`).
+- If the grouping is not obvious (screens that fit none of the names the user gave, device order, what to do with leftover headings), ask once with concrete options before moving anything.
+
+## 2. Reading big pages without blowing the output limit
+
+- Never return full objects for a whole page. Start with counts per page:
+  `penpotUtils.getPages().map(p => ({name: p.name, count: penpotUtils.getPageById(p.id).root.children.length}))`
+- Then return one compact line per shape: `` `${c.type[0]}|${c.name}|${Math.round(c.x)},${Math.round(c.y)}|${Math.round(c.width)}x${Math.round(c.height)}` `` joined with `\n`.
+- Names usually encode the structure (`Tablet · Editor / Main · portrait`, `Note · <board name>`). Parse names into keys (area, state, device) and keep the parsed map in `storage` instead of re-reading.
+- `page.getShapeById(undefined)` throws `Value not valid. Code: :getShapeById`; guard optional ids (`id ? page.getShapeById(id) : null`).
+
+## 3. Moving shapes to another page (there is no direct API)
+
+The plugin API can only change shapes on the active page and has no "move to page". `targetPage.root.appendChild(shape)` throws `Cannot modify a page that is not currently active. Code: :appendChild` on Penpot 2.19.5, both with the source page open and with the target page open. Transfer through a temporary local component instead; it keeps every property, and nested component copies stay linked to their library components. Keep page switches in their own `execute_code` calls and pass ids through `storage`. Move about two shapes per batch.
+
+1. Source page active: check that no shape being moved is or contains a main component (`isComponentMainInstance()` on the shape and its descendants); removing the temporary component later would delete that main. Then `penpot.library.local.createComponent([shape])` per top-level shape and store `{sourceId, name, wrapped: shape.type !== "board", componentId}` in `storage.transfer`.
+2. Separate call: `await penpot.openPage(targetPage)`.
+3. Target page active, for each entry (skip entries whose `newId` already exists on this page, so the call can be re-run after a partial failure):
+   - `const copy = component.instance();` then **immediately** `penpot.root.appendChild(copy);`. A copy created over an existing board silently becomes that board's child and looks "lost" (it leaves `root.children` but `getShapeById` still finds it).
+   - `copy.detach();`
+   - Non-board shapes (texts, notes) come wrapped in a board: move `copy.children[0]` to `penpot.root` and `copy.remove()` the wrapper.
+   - Set the name back and store `newId`.
+4. Verify on the target page (read-only call): every new shape exists, `shape.parent.id === penpot.root.id`, `!shape.isComponentInstance()`, counts match.
+5. Separate call: open the source page again.
+6. Source page active: `component.remove()` for each temporary component. This deletes the component and its main instance, the original shape, which completes the move.
+
+Recovery: removed components sit in `penpot.library.local.deletedComponents`; `c.restore()` brings the original back on the source page.
+
+Copies keep the original page coordinates. Park them far away (e.g. `x = 100000 + i * 1500, y = -50000`) until the layout step if the target page is busy.
+
+## 4. Layout
+
+- Shapes at the root have no layout system; set `x`/`y` directly.
+- Notes under screens: `note.resize(board.width, note.height); note.growType = "auto-height";` then `await note.waitForLayoutUpdate()` before reading its new height. `resize()` always switches a text to fixed, so set `growType` again.
+- Headings: `penpot.createText(txt)`, `fontFamily`, `fontSize` and `fontWeight` as strings, `fills = [{fillColor: "#3A3A3C", fillOpacity: 1}]`, `growType = "auto-width"`, then `penpot.root.appendChild(t)`. Name them with a prefix (`Journey · `, `State · `) so a re-layout can remove the old ones first.
+- After layout, check for overlaps between root children with a simple bounding-box test, and compare shape counts with the expected total.
+- New pages from `penpot.createPage()` go to the end of the list and cannot be reordered through the API; ask the user to drag them. `page.remove()` deletes a page.
+- A layout that works well for app screens: one page per app area, one horizontal row per journey, the states of a journey side by side, device versions of a state next to each other (large screen, tablet, phone), each screen's note right under it and as wide as the screen.
+
+## 5. Checking visually
+
+- Prefer `scripts/render-boards.mjs` (section 7). `export_shape` with `"page"` or a board over ~10,000 px times out, and each call is slow.
+- If you must use `export_shape` for a region, build a temporary white preview board (< ~8,500 px wide), `appendChild(shape.clone())` for the shapes in it, export it, then remove the preview board.
+- Do not review through screenshots of the workspace tab itself. Its canvas stays on the frame drawn at load: neither `penpot.viewport` changes, nor selection, nor shortcuts sent over CDP repaint it.
+- Always remove temporary boards and components afterwards and confirm nothing named `__preview` / `__transfer` is left.
+
+## 6. Tool behaviour and speed
+
+- `execute_code` times out on long batches (around 100+ component operations) but the work usually finishes. After a timeout, do not retry blindly: query the state (counts, leftover temporary components, positions) and continue from there.
+- `storage` keeps functions between calls. Redefining a stored function through `eval(fn.toString())` loses access to `penpotUtils`; write the full function again instead.
+- Every `openPage` call is slow; group work per page instead of switching pages per shape.
+- Find shapes with `penpot.currentPage.getShapeById(id)` (about 2 ms) after `openPage`. `penpotUtils.findShapeById` walks every page and takes seconds per call; ten of them in one `execute_code` can time out and leave the tab hanging until the browser is restarted.
+- If the plugin runs in a headless Chrome, launch it so it is never throttled or suspended, or long builds stop half way and unsaved edits are lost: `--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=IntensiveWakeUpThrottling,CalculateNativeWinOcclusion`. Restarting that Chrome interrupts any agent working in the file.
+- Keep pages light: delete replaced boards and stray helper shapes once the new version is approved (checkpoint first, list what was removed), downscale embedded photos to at most 2× their shown size, split very large pages.
+- Build repeated designs as components (one main per frame layout, language and device versions as copies with overrides), so a fix to the main reaches every set.
+- Tell the user up front which steps are slow (exports, page switches, image uploads).
+
+## 7. Scripts
+
+All scripts are in `scripts/`, need Node 22+ and no packages. They talk to a Chrome that is signed in to Penpot over the Chrome DevTools Protocol, open Penpot's own render page (`render.html?file-id&page-id&route=objects&object-id=…`, the page the Penpot exporter uses) in a new tab, and never write to the file. `render.html` is an internal page, so a Penpot update may change it.
+
+Settings (environment variables, shared helpers in `scripts/penpot-cdp.mjs`):
+
+- `PENPOT_URL`: Penpot origin. Default `http://localhost:9001`.
+- `PENPOT_CDP`: DevTools endpoint of a running Chrome started with `--remote-debugging-port`, for example the headless Chrome that keeps the MCP plugin connected. Default `http://127.0.0.1:9222`.
+- `PENPOT_CHROME_PROFILE`: instead of attaching, start a headless Chrome on this profile folder and close it afterwards. Sign in once with `node scripts/penpot-login.mjs` (opens a visible window and waits for the sign-in; the Penpot session cookie lasts about 7 days). `CHROME_PATH` overrides the Chrome binary.
+
+Before rendering, the scripts check the session through `/api/rpc/command/get-profile` and stop with a clear message if it is anonymous. Get `penpot.currentFile.id`, `penpot.currentPage.id` and board ids with `execute_code`.
+
+**Render boards:** `node scripts/render-boards.mjs <file-id> <page-id> <out-dir> <scale> <board-id>[:name] ...`
+
+- Five 1320×2868 boards take about 4 s at scale 1; one `export_shape` round for the same boards took about 7 minutes. Use scale 0.33–0.5 for reviews and scale 1 only for final files, once the user approved the look.
+- A wrong board or page id stops with "rendered empty".
+
+**Find texts that render blank:** `node scripts/find-stale-text.mjs <file-id> <page-id> <board-id> ...` (pass `00000000-0000-0000-0000-000000000000` to scan the whole page).
+
+- Texts in swapped or copied component instances can keep the glyph positions (position-data) of the shape they came from. The data looks right (`characters`, fills, layout), but the canvas and every export draw the text far outside its box, so buttons look blank. In one file a component consolidation left 256 such labels.
+- The script prints `{ "<board-id>": [{ "id", "text" }] }`; `{}` means nothing stale. Run it per page after any bulk swap.
+- Fix: open the page, set each listed text's `growType` to another value (`fixed`, or `auto-height` for fixed texts), then in a second call set it back (for fixed texts also `resize(w, h)` to the old size). Penpot lays the text out again; a rescan a few seconds later shows it persisted. Changing `characters` also works but marks the text as overridden.

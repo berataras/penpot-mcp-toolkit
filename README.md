@@ -1,0 +1,61 @@
+# penpot-mcp-toolkit
+
+An agent skill and a few small scripts for working on Penpot files through the official [Penpot MCP server](https://help.penpot.app/mcp/), learned on real, large files.
+
+- **Safe bulk edits:** checkpoints, reading big pages within the tool output limit, timeouts, speed rules.
+- **Moving shapes between pages:** there is no direct API (`appendChild` into another page throws); a tested transfer through a temporary component that keeps nested component copies linked.
+- **Fast visual checks:** render boards to PNG through Penpot's own render page in seconds instead of minutes with `export_shape`.
+- **Blank text detection:** find texts that render empty after component swaps (stale glyph positions) and fix them.
+
+Tested on self-hosted Penpot 2.19.5 with Claude Code. It complements, not replaces, the general Penpot MCP skills such as [ar27111994/penpot-mcp](https://github.com/ar27111994/penpot-mcp).
+
+## Install
+
+With the [skills CLI](https://skills.sh):
+
+```bash
+npx skills add berataras/penpot-mcp-toolkit
+```
+
+Or copy `skills/penpot-mcp-toolkit/` into your agent's skills folder (for Claude Code: `~/.claude/skills/` or `.claude/skills/` in a project).
+
+## Scripts
+
+The scripts need Node 22+ and nothing else. They open Penpot's render page in a Chrome that is signed in to Penpot, over the Chrome DevTools Protocol, and only read the file.
+
+Choose how they reach Chrome:
+
+```bash
+# A) Attach to a running Chrome (e.g. the one that keeps the MCP plugin connected)
+#    started with --remote-debugging-port=9222
+export PENPOT_URL=http://localhost:9001
+export PENPOT_CDP=http://127.0.0.1:9222
+
+# B) Let the scripts start their own headless Chrome on a separate profile
+export PENPOT_URL=https://your-penpot.example.com
+export PENPOT_CHROME_PROFILE=~/.penpot-render-profile
+node skills/penpot-mcp-toolkit/scripts/penpot-login.mjs   # once: sign in in the window that opens
+```
+
+Render boards (ids from `execute_code`: `penpot.currentFile.id`, `penpot.currentPage.id`, board ids):
+
+```bash
+node skills/penpot-mcp-toolkit/scripts/render-boards.mjs <file-id> <page-id> ./renders 0.5 <board-id>:home <board-id>:settings
+```
+
+Find texts that render blank, for a whole page:
+
+```bash
+node skills/penpot-mcp-toolkit/scripts/find-stale-text.mjs <file-id> <page-id> 00000000-0000-0000-0000-000000000000
+```
+
+Before doing anything, the scripts check that the Chrome is signed in to `PENPOT_URL` and stop with a clear message if not.
+
+### Caveats
+
+- `render.html` is an internal Penpot page, not a documented API. A Penpot update may change it.
+- Only tested on self-hosted Penpot. It should work with design.penpot.app in mode B, but that is not verified yet; reports are welcome.
+
+## License
+
+MIT
