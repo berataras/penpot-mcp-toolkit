@@ -62,9 +62,9 @@ Keep the MCP plugin connected from a headless Chrome:
 
 ```bash
 export PENPOT_CHROME_PROFILE=~/.penpot-mcp-profile
-export PENPOT_FILE_URL='http://localhost:9001/#/workspace?team-id=...&file-id=...'
 node skills/penpot-mcp-toolkit/scripts/mcp-browser.mjs login   # once
-node skills/penpot-mcp-toolkit/scripts/mcp-browser.mjs start   # then: status, stop
+node skills/penpot-mcp-toolkit/scripts/mcp-browser.mjs start 'http://localhost:9001/#/workspace?team-id=...&file-id=...'
+node skills/penpot-mcp-toolkit/scripts/mcp-browser.mjs start   # later: reopens the last connected file; also status, stop
 # the render scripts can attach to it: PENPOT_CDP=http://127.0.0.1:9222
 ```
 

@@ -1,10 +1,13 @@
 // Keeps the Penpot MCP plugin connected from a headless Chrome, so no visible browser tab has to stay awake.
-// Usage: node mcp-browser.mjs start | stop | status | login
+// Usage: node mcp-browser.mjs start [file-url] | stop | status | login
 //
 // Settings (environment):
 //   PENPOT_URL             Penpot origin (default http://localhost:9001)
-//   PENPOT_FILE_URL        workspace URL of the file the MCP should work on (needed for start),
+//   PENPOT_FILE_URL        workspace URL of the file the MCP should work on,
 //                          e.g. http://localhost:9001/#/workspace?team-id=...&file-id=...
+//                          A file-url argument to start wins over it. Without either, start reopens the
+//                          last file it connected (saved in the profile folder), so a watchdog that calls
+//                          start needs no fixed file.
 //   PENPOT_CHROME_PROFILE  Chrome profile folder used only by this headless Chrome (required)
 //   PENPOT_CDP_PORT        DevTools port to keep open (default 9222); the render scripts attach to it
 //   PENPOT_WAIT            seconds to wait for Penpot to answer on start (default 600, useful at login)
@@ -12,15 +15,30 @@
 //
 // start: closes a previous instance, starts headless Chrome on the profile, opens the file and presses
 // MCP -> "Connect here". Only one tab per Penpot user can hold the MCP connection, so this takes it
-// over from any other browser. login: opens the same profile in a visible window for the one-time sign-in.
+// over from any other browser. status also remembers the file the connected tab shows, so a file opened
+// in that tab by other means is the one a later start reopens.
+// login: opens the same profile in a visible window for the one-time sign-in.
 
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { attachTab, closeBrowser, config, launchChrome, penpotProfile } from './penpot-cdp.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const cfg = config();
 const port = Number(process.env.PENPOT_CDP_PORT || 9222);
 const cdp = `http://127.0.0.1:${port}`;
-const fileUrl = process.env.PENPOT_FILE_URL;
+const lastFilePath = () => join(cfg.profile, 'mcp-last-file-url');
+const readLastFile = () => {
+  try {
+    return readFileSync(lastFilePath(), 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
+};
+const isWorkspaceUrl = (url) => typeof url === 'string' && url.startsWith(cfg.penpot) && /[?&]file-id=/.test(url);
+const saveLastFile = (url) => {
+  if (isWorkspaceUrl(url)) writeFileSync(lastFilePath(), `${url}\n`);
+};
 const keepAwake = [
   '--disable-features=IntensiveWakeUpThrottling,CalculateNativeWinOcclusion',
   '--window-size=1600,1000',
@@ -72,7 +90,7 @@ const escape = async (tab) => {
   }
 };
 
-const connectMcp = async () => {
+const connectMcp = async (fileUrl) => {
   const tab = await attachTab(cdp, cfg.penpot);
   try {
     if (!(await penpotProfile(tab, cfg.penpot))) {
@@ -96,6 +114,7 @@ const connectMcp = async () => {
     }
     await escape(tab);
     if (!/MCP connected/i.test(menu ?? '')) throw new Error(`MCP did not connect: ${menu}`);
+    saveLastFile(fileUrl);
   } finally {
     await tab.close();
   }
@@ -108,7 +127,9 @@ const status = async () => {
     tab = await attachTab(cdp, cfg.penpot);
     const menu = await mcpMenu(tab);
     await escape(tab);
-    return menu && /MCP connected/i.test(menu) ? 'running, MCP connected' : 'running, MCP not connected';
+    if (!menu || !/MCP connected/i.test(menu)) return 'running, MCP not connected';
+    saveLastFile(await tab.evaluate('location.href'));
+    return 'running, MCP connected';
   } catch {
     return 'running, no Penpot tab';
   } finally {
@@ -120,12 +141,13 @@ const main = async (cmd) => {
   if (!cfg.profile) throw new Error('Set PENPOT_CHROME_PROFILE to the profile folder for this headless Chrome');
   switch (cmd) {
     case 'start': {
-      if (!fileUrl) throw new Error('Set PENPOT_FILE_URL to the workspace URL of the file');
+      const fileUrl = process.argv[3] || process.env.PENPOT_FILE_URL || readLastFile();
+      if (!fileUrl) throw new Error('No file to open: pass the workspace URL (start <file-url>) or set PENPOT_FILE_URL');
       await stop();
       await waitForPenpot();
       await launchChrome(cfg.profile, { port, detached: true, extraArgs: keepAwake, url: cfg.penpot });
-      await connectMcp();
-      return `started on port ${port}, MCP connected`;
+      await connectMcp(fileUrl);
+      return `started on port ${port}, MCP connected to ${fileUrl}`;
     }
     case 'stop':
       return (await stop()) ? 'stopped' : 'not running';
@@ -152,7 +174,7 @@ const main = async (cmd) => {
       }
     }
     default:
-      throw new Error('usage: node mcp-browser.mjs start | stop | status | login');
+      throw new Error('usage: node mcp-browser.mjs start [file-url] | stop | status | login');
   }
 };
 

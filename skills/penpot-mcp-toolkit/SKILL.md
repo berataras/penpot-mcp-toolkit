@@ -83,10 +83,11 @@ Before rendering, the scripts check the session through `/api/rpc/command/get-pr
 
 The render page draws the file as saved on the server, and the workspace saves edits a few seconds later. Wait about 10 seconds after a change before rendering it, or the picture can still show the old state.
 
-**Keep the MCP plugin connected headless:** `node scripts/mcp-browser.mjs start | stop | status | login`
+**Keep the MCP plugin connected headless:** `node scripts/mcp-browser.mjs start [file-url] | stop | status | login`
 
-- Settings: `PENPOT_CHROME_PROFILE` (its own profile folder), `PENPOT_FILE_URL` (workspace URL of the file), `PENPOT_CDP_PORT` (default 9222), `PENPOT_URL`, `PENPOT_WAIT` (seconds to wait for Penpot on start, default 600, useful when started at login).
-- `login` opens the profile in a visible window once for the sign-in. `start` closes a previous instance, starts headless Chrome, opens the file and connects the MCP; `status` reports whether the MCP is connected. The render scripts can then attach to it with `PENPOT_CDP=http://127.0.0.1:<port>`.
+- Settings: `PENPOT_CHROME_PROFILE` (its own profile folder), `PENPOT_FILE_URL` (workspace URL of the file; optional, see below), `PENPOT_CDP_PORT` (default 9222), `PENPOT_URL`, `PENPOT_WAIT` (seconds to wait for Penpot on start, default 600, useful when started at login).
+- `login` opens the profile in a visible window once for the sign-in. `start` closes a previous instance, starts headless Chrome, opens the file and connects the MCP; `status` reports whether the MCP is connected.
+- Which file `start` opens: the `file-url` argument, else `PENPOT_FILE_URL`, else the last file the MCP was connected to (saved as `mcp-last-file-url` in the profile folder by `start` and by a connected `status`). To move the MCP to another file, run `start '<workspace URL>'`; a watchdog that later restarts it reopens that file, so it never needs a fixed file. The render scripts can then attach to it with `PENPOT_CDP=http://127.0.0.1:<port>`.
 
 **Compare renders:** `node scripts/compare-renders.mjs <before-dir> <after-dir> [diff-dir] [--threshold 24]` (exit code 2 when something changed). It starts a throwaway headless Chrome; no Penpot session needed.
 
