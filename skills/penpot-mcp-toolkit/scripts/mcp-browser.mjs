@@ -14,7 +14,7 @@
 //   CHROME_PATH            Chrome binary (optional)
 //
 // start: closes a previous instance, starts headless Chrome on the profile, opens the file and presses
-// MCP -> "Connect here". Only one tab per Penpot user can hold the MCP connection, so this takes it
+// MCP -> "Connect" ("Connect here" before Penpot 2.20). Only one tab per Penpot user can hold the MCP connection, so this takes it
 // over from any other browser. status also remembers the file the connected tab shows, so a file opened
 // in that tab by other means is the one a later start reopens.
 // login: opens the same profile in a visible window for the one-time sign-in.
@@ -105,9 +105,9 @@ const connectMcp = async (fileUrl) => {
     if (menu === null) throw new Error('The workspace did not show the MCP button (wrong PENPOT_FILE_URL, or MCP not enabled on this Penpot?)');
     if (!/MCP connected/i.test(menu)) {
       const pressed = await tab.evaluate(
-        `(() => { const m = [...document.querySelectorAll('[role=menuitem], li, button')].find((e) => e.offsetParent && e.innerText.trim() === 'Connect here'); if (!m) return false; m.click(); return true; })()`,
+        `(() => { const m = [...document.querySelectorAll('[role=menuitem], li, button')].find((e) => e.offsetParent && ['Connect here', 'Connect'].includes(e.innerText.trim())); if (!m) return false; m.click(); return true; })()`,
       );
-      if (!pressed) throw new Error(`No "Connect here" in the MCP menu: ${menu}`);
+      if (!pressed) throw new Error(`No "Connect" / "Connect here" in the MCP menu: ${menu}`);
       await sleep(1500);
       await escape(tab);
       menu = await mcpMenu(tab);
