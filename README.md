@@ -54,7 +54,7 @@ Find texts that render blank, for a whole page:
 node skills/penpot-mcp-toolkit/scripts/find-stale-text.mjs <file-id> <page-id> 00000000-0000-0000-0000-000000000000
 ```
 
-Compare renders before and after a change (render again about 10 seconds after editing, the render page reads the saved file):
+Compare renders before and after a change (the script first waits until the workspace open in the same Chrome has saved its edits, because the render page reads the saved file):
 
 ```bash
 node skills/penpot-mcp-toolkit/scripts/compare-renders.mjs ./before ./after ./diff

@@ -83,7 +83,9 @@ Settings (environment variables, shared helpers in `scripts/penpot-cdp.mjs`):
 
 Before rendering, the scripts check the session through `/api/rpc/command/get-profile` and stop with a clear message if it is anonymous. Get `penpot.currentFile.id`, `penpot.currentPage.id` and board ids with `execute_code`.
 
-The render page draws the file as saved on the server, and the workspace saves edits a few seconds later. Wait about 10 seconds after a small change before rendering it, or the picture can still show the old state. After a bulk change (dozens of boards) on a server the save can lag 30–40 seconds: wait that long, or render the last board you changed first and only trust the batch once it shows the change. An old-looking render right after a bulk change is a save lag, not a broken edit.
+The render page draws the file as saved on the server, and the workspace saves edits a few seconds later (pending → saving → saved, about 8–15 seconds on a server; longer after bulk changes). `render-boards.mjs` therefore first waits for the save indicator of the workspace open in the same Chrome to show "Saved" (it prints how long it waited); `--no-wait` skips that. Without a workspace tab in that Chrome, wait yourself until the edit is saved, or the picture can still show the old state. Do not sleep for a fixed time instead.
+
+`penpot.generateMarkup([board], {type: "svg"})` returns the live, unsaved SVG in under a second and could skip the save wait, but it is not a reliable final check: in boards built from component copies it ignores hidden overrides and mixes up layer order (status bars that are hidden appear, sheets land under the grid). Use render.html for the final look.
 
 **Keep the MCP plugin connected headless:** `node scripts/mcp-browser.mjs start [file-url] | stop | status | login`
 

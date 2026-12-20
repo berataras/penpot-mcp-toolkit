@@ -1,12 +1,16 @@
 // Renders Penpot boards to PNG through Penpot's own render page (the page its exporter uses).
 // Same picture as export_shape, in seconds instead of minutes.
-// Usage: node render-boards.mjs <file-id> <page-id> <out-dir> <scale> <board-id>[:name] ...
+// Usage: node render-boards.mjs <file-id> <page-id> <out-dir> <scale> <board-id>[:name] ... [--no-wait]
+// Before rendering it waits until the Penpot workspace open in the same Chrome has saved its edits (render.html
+// only shows saved data); --no-wait skips that.
 // Chrome and Penpot settings: see penpot-cdp.mjs (PENPOT_URL, PENPOT_CDP or PENPOT_CHROME_PROFILE).
 
 import fs from 'node:fs';
-import { connect, openRenderPage } from './penpot-cdp.mjs';
+import { connect, openRenderPage, waitForSaved } from './penpot-cdp.mjs';
 
-const [fileId, pageId, outDir, scaleArg, ...boards] = process.argv.slice(2);
+const argv = process.argv.slice(2);
+const noWait = argv.includes('--no-wait');
+const [fileId, pageId, outDir, scaleArg, ...boards] = argv.filter((a) => a !== '--no-wait');
 if (!fileId || !pageId || !outDir || !boards.length) {
   console.error('usage: node render-boards.mjs <file-id> <page-id> <out-dir> <scale> <board-id>[:name] ...');
   process.exit(1);
@@ -21,7 +25,11 @@ const started = Date.now();
 let session;
 try {
   session = await connect();
-  const { tab, penpot } = session;
+  const { tab, penpot, cdp } = session;
+  if (!noWait) {
+    const waited = await waitForSaved(cdp, penpot);
+    if (waited !== null) console.log(`workspace saved (waited ${waited} ms)`);
+  }
   await tab.send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: scale, mobile: false });
   await openRenderPage(tab, penpot, fileId, pageId, items.map((i) => i.id));
   fs.mkdirSync(outDir, { recursive: true });

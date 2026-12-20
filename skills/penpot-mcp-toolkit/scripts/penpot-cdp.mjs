@@ -224,6 +224,7 @@ export const connect = async () => {
     return {
       tab,
       penpot: cfg.penpot,
+      cdp,
       profile,
       close: async () => {
         await tab.close();
@@ -255,4 +256,30 @@ export const openRenderPage = async (tab, penpot, fileId, pageId, objectIds, { t
   }
   const text = await tab.evaluate("document.getElementById('app')?.innerText?.slice(0, 200) || document.title");
   throw new Error(`Render page did not show the objects within ${timeoutMs / 1000}s (wrong file/page/object id?): ${text}`);
+};
+
+/**
+ * Waits until the open Penpot workspace (in the Chrome at `cdp`) has saved its pending changes, read from the
+ * save indicator in the workspace header (pending -> saving -> saved). Edits made through the MCP plugin reach
+ * the server a few seconds later, and render.html only shows saved data. Gives a change `graceMs` to show up as
+ * pending first. Returns the milliseconds waited, or null when no workspace tab is open there.
+ */
+export const waitForSaved = async (cdp, penpot, { graceMs = 2500, timeoutMs = 120000 } = {}) => {
+  const page = (await devtools(cdp, '/json/list')).find((t) => t.type === 'page' && t.url.startsWith(penpot) && t.url.includes('workspace'));
+  if (!page) return null;
+  const tab = await bindTab(cdp, page, false);
+  const started = Date.now();
+  try {
+    const state = () => tab.evaluate(`(document.querySelector('[class*=status-notification]') || {}).className || ''`);
+    let seenUnsaved = false;
+    while (Date.now() - started < timeoutMs) {
+      const saved = /saved-status/.test(await state());
+      if (!saved) seenUnsaved = true;
+      if (saved && (seenUnsaved || Date.now() - started > graceMs)) return Date.now() - started;
+      await sleep(150);
+    }
+    throw new Error(`Penpot workspace did not finish saving within ${timeoutMs / 1000}s`);
+  } finally {
+    await tab.close();
+  }
 };
