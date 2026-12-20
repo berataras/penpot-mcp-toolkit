@@ -6,9 +6,11 @@ An agent skill and a few small scripts for working on Penpot files through the o
 - **Moving shapes between pages:** there is no direct API (`appendChild` into another page throws); a tested transfer through a temporary component that keeps nested component copies linked.
 - **Fast visual checks:** render boards to PNG through Penpot's own render page in seconds instead of minutes with `export_shape`.
 - **Before/after diffs:** compare two sets of renders and get a diff image per changed board.
+- **Contact sheets:** put dozens of renders on a few labelled sheets to review a whole page at once.
+- **Checks without rendering:** find flat screen copies, overlapping texts and shapes outside their board from data in seconds.
 - **Blank text detection:** find texts that render empty after component swaps (stale glyph positions), tell them apart from texts that overflow their box, and fix them.
 - **Headless MCP connection:** keep the MCP plugin connected from a headless Chrome, so no browser tab has to stay open and awake.
-- **Recipes:** tested `execute_code` snippets to lay out screens in rows with notes and headings, and to check for leftovers and overlaps.
+- **Recipes:** tested `execute_code` snippets to lay out screens in rows with notes and headings, to check for leftovers and overlaps, and to check screens without rendering.
 
 Tested on self-hosted Penpot 2.19.5 with Claude Code. It complements, not replaces, the general Penpot MCP skills such as [ar27111994/penpot-mcp](https://github.com/ar27111994/penpot-mcp).
 
@@ -56,6 +58,12 @@ Compare renders before and after a change (render again about 10 seconds after e
 
 ```bash
 node skills/penpot-mcp-toolkit/scripts/compare-renders.mjs ./before ./after ./diff
+```
+
+Put many renders on a few contact sheets (no Penpot session needed):
+
+```bash
+node skills/penpot-mcp-toolkit/scripts/contact-sheet.mjs ./renders ./sheet.png --cols 3 --width 600 --per-sheet 9
 ```
 
 Keep the MCP plugin connected from a headless Chrome:

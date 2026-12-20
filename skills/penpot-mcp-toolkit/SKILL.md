@@ -67,6 +67,8 @@ Copies keep the original page coordinates. Park them far away (e.g. `x = 100000 
 - The MCP plugin needs an open Penpot tab that is never throttled or suspended, or long builds stop half way and unsaved edits are lost. `scripts/mcp-browser.mjs start` keeps it in a headless Chrome with the right flags, opens the file and presses MCP → "Connect here" (see section 7). Restarting that Chrome interrupts any agent working in the file; only one tab per Penpot user can hold the MCP connection.
 - Keep pages light: delete replaced boards and stray helper shapes once the new version is approved (checkpoint first, list what was removed), downscale embedded photos to at most 2× their shown size, split very large pages.
 - Build repeated designs as components (one main per frame layout, language and device versions as copies with overrides), so a fix to the main reaches every set.
+- Build every state screen (sheet, dialog, menu, popover open) as a copy of the screen's main component with the layer on top, never as a full flat copy of the screen: flat copies miss every later change to the main screen and are what makes a page look "shifted" over time. To turn flat copies into copies: make the main screen a component, put a copy at index 0 of each state board, override what differs (title, values, hidden parts), then delete the old screen shapes. Decide what to delete by layer order (everything below the first overlay shape such as `backdrop` belongs to the screen), not by shape names: overlays reuse names like `icon x`, and a name list deletes them too.
+- Never `clone()` a large group (hundreds of shapes, e.g. a grid) out of a main component: it timed out after 120 s twice and left the plugin tab suspended, which needs the MCP service and the headless Chrome restarted. To reuse parts of a main screen: `component.instance()`, append it to the target, `detach()`, move the needed children with `appendChild` (restore their absolute `x`/`y` after the move), then remove the rest. That took 4 s for the same grid.
 - Tell the user up front which steps are slow (exports, page switches, image uploads).
 
 ## 7. Scripts
@@ -81,7 +83,7 @@ Settings (environment variables, shared helpers in `scripts/penpot-cdp.mjs`):
 
 Before rendering, the scripts check the session through `/api/rpc/command/get-profile` and stop with a clear message if it is anonymous. Get `penpot.currentFile.id`, `penpot.currentPage.id` and board ids with `execute_code`.
 
-The render page draws the file as saved on the server, and the workspace saves edits a few seconds later. Wait about 10 seconds after a change before rendering it, or the picture can still show the old state.
+The render page draws the file as saved on the server, and the workspace saves edits a few seconds later. Wait about 10 seconds after a small change before rendering it, or the picture can still show the old state. After a bulk change (dozens of boards) on a server the save can lag 30–40 seconds: wait that long, or render the last board you changed first and only trust the batch once it shows the change. An old-looking render right after a bulk change is a save lag, not a broken edit.
 
 **Keep the MCP plugin connected headless:** `node scripts/mcp-browser.mjs start [file-url] | stop | status | login`
 
@@ -95,6 +97,10 @@ The render page draws the file as saved on the server, and the workspace saves e
 
 - Five 1320×2868 boards take about 4 s at scale 1; one `export_shape` round for the same boards took about 7 minutes. Use scale 0.33–0.5 for reviews and scale 1 only for final files, once the user approved the look.
 - A wrong board or page id stops with "rendered empty".
+
+**Contact sheets:** `node scripts/contact-sheet.mjs <png-dir> <out.png> [--cols 3] [--width 600] [--per-sheet 9] [--match <regex>]` puts many renders on a few labelled sheets (out-1.png, out-2.png …), so 50 boards take 6 image reads instead of 50. Starts a throwaway headless Chrome; no ImageMagick or Python packages needed.
+
+**Check without rendering first:** most layout problems (overlapping texts, values overridden wider than their box, shapes outside the board, flat copies) show up in data in seconds: `references/recipes.md` → "Check screens without rendering". Render only to confirm the final look.
 
 **Find texts that render blank:** `node scripts/find-stale-text.mjs <file-id> <page-id> <board-id> ...` (pass `00000000-0000-0000-0000-000000000000` to scan the whole page).
 

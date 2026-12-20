@@ -147,3 +147,26 @@ return { leftovers, tempComponents, overlaps, validate: penpot.currentFile.valid
 ```
 
 Name temporary shapes and components with a `__` prefix (`__preview`, `__transfer …`) so this check finds them. A temporary component's main instance takes the component's name.
+
+## Check screens without rendering
+
+Read-only, current page: about 9 seconds for 60 boards. Use it while working; render only to confirm the final look. Per screen board it reports whether the screen is built from a component copy (`copy`) or is a full flat copy (`FLAT`), texts that overlap another text (direct children and one level into child boards; deeper walks with `penpotUtils.findShapes` over every board timed out and suspended the plugin), and top-level shapes that stick out of the board.
+
+```javascript
+const boards = penpot.root.children.filter((b) => b.type === 'board' && !/^Note/.test(b.name));
+const box = (s) => ({ x0: s.x, y0: s.y, x1: s.x + s.width, y1: s.y + s.height });
+const hit = (a, b) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 2 && Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 2;
+const textsOf = (parent, depth) => parent.children.flatMap((k) => k.type === 'text' ? (k.visible ? [k] : []) : (depth > 0 && k.children && k.visible ? textsOf(k, depth - 1) : []));
+return boards.map((b) => {
+  const kids = b.children;
+  const fromCopy = b.isComponentMainInstance() || kids.some((k) => k.isComponentInstance() && k.width >= b.width * 0.9 && k.height >= b.height * 0.9);
+  const groups = [kids.filter((k) => k.type === 'text' && k.visible), ...kids.filter((k) => k.children && k.visible).map((k) => textsOf(k, 1))];
+  const overlaps = [];
+  for (const g of groups) { const bx = g.map(box); for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) if (hit(bx[i], bx[j])) overlaps.push(`${g[i].name} x ${g[j].name}`); }
+  const B = box(b);
+  const outside = kids.filter((k) => { const a = box(k); return a.x1 > B.x1 + 1 || a.y1 > B.y1 + 1 || a.x0 < B.x0 - 1 || a.y0 < B.y0 - 1; }).map((k) => k.name);
+  return `${b.name} | ${fromCopy ? 'copy' : 'FLAT'} | overlaps: ${overlaps.slice(0, 4).join('; ')} | outside: ${outside.slice(0, 4).join(', ')}`;
+}).join('\n');
+```
+
+Overlapping texts are what the eye reads as "shifted": two list rows on top of each other, or a value overridden in a copy that is now wider than its box (a 3-digit BPM running into the "BPM" label next to it). A right-aligned counter whose wide box covers its label is a false positive. `FLAT` boards do not follow changes to the main screen and drift over time. Shapes "outside" are often intended (content clipped by the screen edge); check those in a render.
